@@ -3,7 +3,7 @@
   "displayName": "Unicode Typst",
   "description": "Autocomplete Typst math symbol names into Unicode characters.",
   "version": "0.1.0",
-  "publisher": "unicode-typst",
+  "publisher": "Lohrynn",
   "license": "MIT",
   "repository": {
     "type": "git",
