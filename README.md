@@ -1,14 +1,30 @@
-# Typst Unicode
+# Unicode Typst
 
-Typst Unicode is a VS Code extension that completes Typst math symbol names into their Unicode characters. Type a symbol name such as `alpha` or `arrow.r` and accept the completion to insert `α` or `→`.
+Unicode Typst is a VS Code extension that completes Typst math symbol names into their Unicode characters. Type a symbol name such as `alpha` or `arrow.r` and accept the completion to insert `α` or `→`.
+
+The extension follows the naming convention of Unicode Latex: the package name is `unicode-typst` and the display name is `Unicode Typst`.
 
 ## Features
 
-- Completes common Typst-style math symbol names, including Greek letters, arrows, operators, and set symbols.
+- Completes Typst-style symbol names from Typst's open-source `typst/codex` symbol definitions.
+- Supports dotted symbol variants such as `arrow.r.double`, `lt.eq.slant`, and `plus.minus`.
 - Supports implicit completion inside inline math, such as `$ al| $`, without requiring a trigger character.
 - Supports explicit completion outside math with a configurable trigger character, such as `#alpha`.
 - Re-registers the completion provider when the trigger character or target language configuration changes.
 - Handles escaped dollar signs when detecting math mode, so `\$` does not start or end math.
+- Provides commands for quick-pick insertion and replacing symbol names in the current selection or document.
+
+## Commands
+
+### `Unicode: Insert Typst Math Symbol`
+
+Opens a searchable quick pick. Select a symbol to insert it at the current selection.
+
+### `Unicode: Replace Typst Symbols`
+
+Replaces symbol names in the selected text. If no text is selected, it acts on the whole document.
+
+Explicit forms such as `#alpha` are replaced everywhere. When `typstUnicode.implicitMathMode` is enabled, bare names inside inline math are also replaced, such as `$ alpha + beta $`.
 
 ## Configuration
 
@@ -71,6 +87,12 @@ npm install
 npm run compile
 ```
 
+Run Extension Host tests:
+
+```sh
+npm test
+```
+
 Create a VSIX package:
 
 ```sh
@@ -80,7 +102,23 @@ npm run package
 Install the generated package:
 
 ```sh
-code --install-extension typst-unicode-0.1.0.vsix
+code --install-extension unicode-typst-0.1.0.vsix
+```
+
+## Updating Symbols
+
+The symbol table in `src/symbols.ts` is generated from Typst's `typst/codex` `src/modules/sym.txt` file. The committed table was generated from the codex revision pinned by Typst's `Cargo.toml`.
+
+Refresh from the latest upstream file:
+
+```sh
+npm run update-symbols
+```
+
+Refresh from a local checkout or a pinned file:
+
+```sh
+node ./scripts/update-symbols.mjs /path/to/codex/src/modules/sym.txt
 ```
 
 ## Development
@@ -93,6 +131,6 @@ npm run watch
 
 Open the project in VS Code and press `F5` to launch an Extension Development Host. The extension activates for Typst, Markdown, and plaintext files by default. It also activates after startup so custom target language settings can be honored.
 
-## Included Symbols
+## Third-Party Data
 
-The symbol table lives in `src/symbols.ts`. Add or change mappings there to extend the completion list.
+The generated symbol data is derived from Typst codex, which is licensed under the Apache License 2.0. See `THIRD_PARTY_NOTICES.md`.

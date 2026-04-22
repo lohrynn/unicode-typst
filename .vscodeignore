@@ -3,7 +3,9 @@
 .vscode-test-web/**
 
 src/**
+scripts/**
 node_modules/**
+dist/test/**
 
 .gitignore
 tsconfig.json

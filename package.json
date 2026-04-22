@@ -1,9 +1,9 @@
 {
-  "name": "typst-unicode",
-  "displayName": "Typst Unicode",
+  "name": "unicode-typst",
+  "displayName": "Unicode Typst",
   "description": "Autocomplete Typst math symbol names into Unicode characters.",
   "version": "0.1.0",
-  "publisher": "typst-unicode",
+  "publisher": "unicode-typst",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -14,7 +14,7 @@
   },
   "homepage": "https://github.com/lohrynn/unicode-typst#readme",
   "engines": {
-    "vscode": "^1.116.0"
+    "vscode": "^1.74.0"
   },
   "categories": [
     "Programming Languages",
@@ -29,6 +29,8 @@
     "completion"
   ],
   "activationEvents": [
+    "onCommand:unicode-typst.insertMathSymbol",
+    "onCommand:unicode-typst.replaceTypstSymbols",
     "onLanguage:typst",
     "onLanguage:markdown",
     "onLanguage:plaintext",
@@ -36,8 +38,18 @@
   ],
   "main": "./dist/extension.js",
   "contributes": {
+    "commands": [
+      {
+        "command": "unicode-typst.insertMathSymbol",
+        "title": "Unicode: Insert Typst Math Symbol"
+      },
+      {
+        "command": "unicode-typst.replaceTypstSymbols",
+        "title": "Unicode: Replace Typst Symbols"
+      }
+    ],
     "configuration": {
-      "title": "Typst Unicode",
+      "title": "Unicode Typst",
       "properties": {
         "typstUnicode.targetLanguages": {
           "type": "array",
@@ -73,12 +85,17 @@
     "compile": "tsc -p ./",
     "watch": "tsc -watch -p ./",
     "check": "tsc --noEmit -p ./",
+    "test": "npm run compile && node ./dist/test/runTest.js",
+    "update-symbols": "node ./scripts/update-symbols.mjs",
     "package": "vsce package"
   },
   "devDependencies": {
-    "@types/node": "^25.6.0",
-    "@types/vscode": "^1.116.0",
+    "@types/mocha": "^10.0.10",
+    "@types/node": "^18.19.130",
+    "@types/vscode": "1.74.0",
+    "@vscode/test-electron": "^2.5.2",
     "@vscode/vsce": "^3.9.1",
+    "mocha": "^11.7.5",
     "typescript": "^6.0.3"
   }
 }

@@ -1,9 +1,15 @@
 {
   "compilerOptions": {
-    "module": "commonjs",
+    "module": "Node16",
     "target": "ES2022",
     "lib": [
       "ES2022"
+    ],
+    "moduleResolution": "node16",
+    "types": [
+      "node",
+      "vscode",
+      "mocha"
     ],
     "rootDir": "src",
     "outDir": "dist",

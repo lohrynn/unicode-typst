@@ -4,6 +4,14 @@ import { symbols } from "./symbols";
 const CONFIG_SECTION = "typstUnicode";
 const DEFAULT_TARGET_LANGUAGES = ["typst", "markdown", "plaintext"];
 const DEFAULT_TRIGGER_CHARACTER = "#";
+const INSERT_SYMBOL_COMMAND = "unicode-typst.insertMathSymbol";
+const REPLACE_SYMBOLS_COMMAND = "unicode-typst.replaceTypstSymbols";
+const SYMBOL_ENTRIES = Object.entries(symbols);
+const QUICK_PICK_ITEMS = SYMBOL_ENTRIES.map(([name, unicodeValue]) => ({
+  label: unicodeValue,
+  description: name,
+  detail: `Insert ${name}`
+}));
 
 interface RuntimeConfiguration {
   readonly targetLanguages: string[];
@@ -89,6 +97,12 @@ export function activate(context: vscode.ExtensionContext): void {
 
   context.subscriptions.push(registrationManager);
   context.subscriptions.push(
+    vscode.commands.registerCommand(INSERT_SYMBOL_COMMAND, insertMathSymbol)
+  );
+  context.subscriptions.push(
+    vscode.commands.registerCommand(REPLACE_SYMBOLS_COMMAND, replaceTypstSymbols)
+  );
+  context.subscriptions.push(
     vscode.workspace.onDidChangeConfiguration((event) => {
       if (
         event.affectsConfiguration(`${CONFIG_SECTION}.triggerCharacter`) ||
@@ -102,6 +116,54 @@ export function activate(context: vscode.ExtensionContext): void {
 
 export function deactivate(): void {
   // All extension disposables are owned by context.subscriptions.
+}
+
+async function insertMathSymbol(): Promise<void> {
+  const editor = vscode.window.activeTextEditor;
+
+  if (!editor) {
+    return;
+  }
+
+  const item = await vscode.window.showQuickPick(QUICK_PICK_ITEMS, {
+    matchOnDescription: true,
+    matchOnDetail: true,
+    placeHolder: "Type a Typst symbol name"
+  });
+
+  if (!item) {
+    return;
+  }
+
+  await editor.edit((editBuilder) => {
+    editBuilder.replace(editor.selection, item.label);
+  });
+}
+
+async function replaceTypstSymbols(): Promise<void> {
+  const editor = vscode.window.activeTextEditor;
+
+  if (!editor) {
+    return;
+  }
+
+  const configuration = readRuntimeConfiguration();
+  const range = editor.selection.isEmpty
+    ? wholeDocumentRange(editor.document)
+    : editor.selection;
+  const text = editor.document.getText(range);
+  const replacement = replaceTypstSymbolsInText(text, {
+    implicitMathMode: configuration.implicitMathMode,
+    triggerCharacter: configuration.triggerCharacter
+  });
+
+  if (replacement === text) {
+    return;
+  }
+
+  await editor.edit((editBuilder) => {
+    editBuilder.replace(range, replacement);
+  });
 }
 
 function readRuntimeConfiguration(): RuntimeConfiguration {
@@ -195,7 +257,7 @@ function createCompletionItems(
   const filterPrefix = context.explicitTrigger ? triggerCharacter : "";
   const items: vscode.CompletionItem[] = [];
 
-  for (const [name, unicodeValue] of Object.entries(symbols)) {
+  for (const [name, unicodeValue] of SYMBOL_ENTRIES) {
     if (normalizedQuery.length > 0 && !name.toLowerCase().startsWith(normalizedQuery)) {
       continue;
     }
@@ -231,17 +293,60 @@ function findSymbolNameStart(line: string, cursor: number): number {
   return index;
 }
 
-function isSymbolNameCharacter(character: string): boolean {
-  return (
-    (character >= "a" && character <= "z") ||
-    (character >= "A" && character <= "Z") ||
-    (character >= "0" && character <= "9") ||
-    character === "." ||
-    character === "_"
-  );
+export function replaceTypstSymbolsInText(
+  text: string,
+  options: Pick<RuntimeConfiguration, "implicitMathMode" | "triggerCharacter">
+): string {
+  let result = "";
+  let insideMath = false;
+  let index = 0;
+
+  while (index < text.length) {
+    const character = text[index] ?? "";
+
+    if (character === "$" && !isEscaped(text, index)) {
+      insideMath = !insideMath;
+      result += character;
+      index += 1;
+      continue;
+    }
+
+    if (text.startsWith(options.triggerCharacter, index)) {
+      const match = getSymbolTokenMatch(
+        text,
+        index + options.triggerCharacter.length
+      );
+
+      if (match) {
+        result += symbols[match.name];
+        index += options.triggerCharacter.length + match.length;
+        continue;
+      }
+    }
+
+    if (
+      options.implicitMathMode &&
+      insideMath &&
+      isSymbolBoundary(text[index - 1]) &&
+      isSymbolNameCharacter(character)
+    ) {
+      const match = getSymbolTokenMatch(text, index);
+
+      if (match) {
+        result += symbols[match.name];
+        index += match.length;
+        continue;
+      }
+    }
+
+    result += character;
+    index += 1;
+  }
+
+  return result;
 }
 
-function isInsideMathModeOnCurrentLine(line: string, cursor: number): boolean {
+export function isInsideMathModeOnCurrentLine(line: string, cursor: number): boolean {
   let unescapedDollarCount = 0;
 
   // Scan backward from the cursor to the start of the line. A cursor is inside
@@ -256,6 +361,20 @@ function isInsideMathModeOnCurrentLine(line: string, cursor: number): boolean {
   return unescapedDollarCount % 2 === 1;
 }
 
+function isSymbolNameCharacter(character: string | undefined): boolean {
+  if (!character) {
+    return false;
+  }
+
+  return (
+    (character >= "a" && character <= "z") ||
+    (character >= "A" && character <= "Z") ||
+    (character >= "0" && character <= "9") ||
+    character === "." ||
+    character === "_"
+  );
+}
+
 function isEscaped(text: string, index: number): boolean {
   let backslashCount = 0;
 
@@ -268,6 +387,56 @@ function isEscaped(text: string, index: number): boolean {
   }
 
   return backslashCount % 2 === 1;
+}
+
+function getSymbolTokenMatch(
+  text: string,
+  index: number
+): { name: string; length: number } | undefined {
+  let end = index;
+
+  while (isSymbolNameCharacter(text[end])) {
+    end += 1;
+  }
+
+  const token = text.slice(index, end);
+
+  if (token.length === 0) {
+    return undefined;
+  }
+
+  if (Object.prototype.hasOwnProperty.call(symbols, token)) {
+    return { name: token, length: token.length };
+  }
+
+  // Dots are valid inside Typst symbol names, but they also commonly terminate
+  // a sentence. Treat only trailing dots as punctuation when the full token is
+  // not a known symbol, so "#arrow.r." becomes "→." without turning
+  // "#alphafoo" into "αfoo".
+  let trimmed = token;
+
+  while (trimmed.endsWith(".")) {
+    trimmed = trimmed.slice(0, -1);
+
+    if (Object.prototype.hasOwnProperty.call(symbols, trimmed)) {
+      return { name: trimmed, length: trimmed.length };
+    }
+  }
+
+  return undefined;
+}
+
+function isSymbolBoundary(character: string | undefined): boolean {
+  return !isSymbolNameCharacter(character);
+}
+
+function wholeDocumentRange(document: vscode.TextDocument): vscode.Range {
+  const lastLine = document.lineAt(document.lineCount - 1);
+
+  return new vscode.Range(
+    new vscode.Position(0, 0),
+    new vscode.Position(lastLine.lineNumber, lastLine.text.length)
+  );
 }
 
 function arraysEqual(
