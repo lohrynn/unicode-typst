@@ -1,0 +1,84 @@
+{
+  "name": "typst-unicode",
+  "displayName": "Typst Unicode",
+  "description": "Autocomplete Typst math symbol names into Unicode characters.",
+  "version": "0.1.0",
+  "publisher": "typst-unicode",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/lohrynn/unicode-typst.git"
+  },
+  "bugs": {
+    "url": "https://github.com/lohrynn/unicode-typst/issues"
+  },
+  "homepage": "https://github.com/lohrynn/unicode-typst#readme",
+  "engines": {
+    "vscode": "^1.116.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Snippets",
+    "Other"
+  ],
+  "keywords": [
+    "typst",
+    "unicode",
+    "math",
+    "symbols",
+    "completion"
+  ],
+  "activationEvents": [
+    "onLanguage:typst",
+    "onLanguage:markdown",
+    "onLanguage:plaintext",
+    "onStartupFinished"
+  ],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "configuration": {
+      "title": "Typst Unicode",
+      "properties": {
+        "typstUnicode.targetLanguages": {
+          "type": "array",
+          "default": [
+            "typst",
+            "markdown",
+            "plaintext"
+          ],
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true,
+          "description": "Language IDs where Typst Unicode completions should be registered. Use \"*\" to register globally."
+        },
+        "typstUnicode.implicitMathMode": {
+          "type": "boolean",
+          "default": true,
+          "description": "When enabled, autocompletes symbols without requiring a trigger character if the cursor is inside math mode (e.g., between \"$\" signs)."
+        },
+        "typstUnicode.triggerCharacter": {
+          "type": "string",
+          "default": "#",
+          "minLength": 1,
+          "maxLength": 1,
+          "description": "The character required to trigger completions when outside of math mode."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run compile",
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./",
+    "check": "tsc --noEmit -p ./",
+    "package": "vsce package"
+  },
+  "devDependencies": {
+    "@types/node": "^25.6.0",
+    "@types/vscode": "^1.116.0",
+    "@vscode/vsce": "^3.9.1",
+    "typescript": "^6.0.3"
+  }
+}
