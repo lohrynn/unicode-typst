@@ -2,6 +2,10 @@
 
 All notable changes to Unicode Typst are documented in this file.
 
+## 0.1.1
+
+- Add Marketplace icon.
+
 ## 0.1.0
 
 - Initial release.
