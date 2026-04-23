@@ -4,6 +4,7 @@
   "description": "Autocomplete Typst math symbol names into Unicode characters.",
   "version": "0.1.0",
   "publisher": "Lohrynn",
+  "icon": "assets/image.png",
   "license": "MIT",
   "repository": {
     "type": "git",
