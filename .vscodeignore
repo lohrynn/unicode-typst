@@ -1,11 +1,14 @@
 .vscode/**
+.github/**
 .vscode-test/**
 .vscode-test-web/**
 
 src/**
 scripts/**
+docs/**
 node_modules/**
 dist/test/**
+dist/**/*.map
 
 .gitignore
 tsconfig.json

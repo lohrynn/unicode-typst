@@ -1,28 +1,47 @@
 import * as vscode from "vscode";
-import { symbols } from "./symbols";
+import { symbols as builtInSymbols } from "./symbols";
 
 const CONFIG_SECTION = "typstUnicode";
 const DEFAULT_TARGET_LANGUAGES = ["typst", "markdown", "plaintext"];
+const DEFAULT_MATH_MODE_LANGUAGES = ["typst"];
 const DEFAULT_TRIGGER_CHARACTER = "#";
+const WILDCARD_LANGUAGE = "*";
 const INSERT_SYMBOL_COMMAND = "unicode-typst.insertMathSymbol";
 const REPLACE_SYMBOLS_COMMAND = "unicode-typst.replaceTypstSymbols";
-const SYMBOL_ENTRIES = Object.entries(symbols);
-const QUICK_PICK_ITEMS = SYMBOL_ENTRIES.map(([name, unicodeValue]) => ({
-  label: unicodeValue,
-  description: name,
-  detail: `Insert ${name}`
-}));
 
 interface RuntimeConfiguration {
   readonly targetLanguages: string[];
+  readonly mathModeLanguages: string[];
   readonly implicitMathMode: boolean;
   readonly triggerCharacter: string;
+  readonly customSymbols: Readonly<Record<string, string>>;
+  readonly effectiveSymbols: Readonly<Record<string, string>>;
 }
 
 interface CompletionContextInfo {
   readonly replacementRange: vscode.Range;
   readonly query: string;
   readonly explicitTrigger: boolean;
+}
+
+interface MathModeLineCache {
+  version: number;
+  readonly lineStarts: boolean[];
+}
+
+// Each checkpoint stores whether math mode is active at the start of a line.
+// A WeakMap keeps document lifetime management free, and checkpoints are built
+// only as far as a completion request needs them.
+const mathModeLineCaches = new WeakMap<vscode.TextDocument, MathModeLineCache>();
+
+function isMathModeLanguage(
+  languageId: string,
+  mathModeLanguages: readonly string[]
+): boolean {
+  return (
+    mathModeLanguages.includes(WILDCARD_LANGUAGE) ||
+    mathModeLanguages.includes(languageId)
+  );
 }
 
 /**
@@ -81,13 +100,22 @@ class TypstUnicodeCompletionProvider implements vscode.CompletionItemProvider {
     }
 
     const configuration = readRuntimeConfiguration();
-    const context = getCompletionContext(document, position, configuration);
+    const context = getCompletionContext(
+      document,
+      position,
+      configuration,
+      document.languageId
+    );
 
     if (!context) {
       return [];
     }
 
-    return createCompletionItems(context, configuration.triggerCharacter);
+    return createCompletionItems(
+      context,
+      configuration.triggerCharacter,
+      configuration.effectiveSymbols
+    );
   }
 }
 
@@ -112,6 +140,19 @@ export function activate(context: vscode.ExtensionContext): void {
       }
     })
   );
+  context.subscriptions.push(
+    vscode.workspace.onDidChangeTextDocument(invalidateMathModeLineCache)
+  );
+}
+
+function buildQuickPickItems(
+  effectiveSymbols: Readonly<Record<string, string>>
+): vscode.QuickPickItem[] {
+  return Object.entries(effectiveSymbols).map(([name, unicodeValue]) => ({
+    label: unicodeValue,
+    description: name,
+    detail: `Insert ${name}`
+  }));
 }
 
 export function deactivate(): void {
@@ -125,11 +166,15 @@ async function insertMathSymbol(): Promise<void> {
     return;
   }
 
-  const item = await vscode.window.showQuickPick(QUICK_PICK_ITEMS, {
-    matchOnDescription: true,
-    matchOnDetail: true,
-    placeHolder: "Type a Typst symbol name"
-  });
+  const configuration = readRuntimeConfiguration();
+  const item = await vscode.window.showQuickPick(
+    buildQuickPickItems(configuration.effectiveSymbols),
+    {
+      matchOnDescription: true,
+      matchOnDetail: true,
+      placeHolder: "Type a Typst symbol name"
+    }
+  );
 
   if (!item) {
     return;
@@ -152,9 +197,14 @@ async function replaceTypstSymbols(): Promise<void> {
     ? wholeDocumentRange(editor.document)
     : editor.selection;
   const text = editor.document.getText(range);
+  const mathModeActive =
+    configuration.implicitMathMode &&
+    isMathModeLanguage(editor.document.languageId, configuration.mathModeLanguages);
   const replacement = replaceTypstSymbolsInText(text, {
-    implicitMathMode: configuration.implicitMathMode,
-    triggerCharacter: configuration.triggerCharacter
+    implicitMathMode: mathModeActive,
+    initialMathMode: mathModeActive && isInsideMathMode(editor.document, range.start),
+    triggerCharacter: configuration.triggerCharacter,
+    symbols: configuration.effectiveSymbols
   });
 
   if (replacement === text) {
@@ -168,21 +218,64 @@ async function replaceTypstSymbols(): Promise<void> {
 
 function readRuntimeConfiguration(): RuntimeConfiguration {
   const configuration = vscode.workspace.getConfiguration(CONFIG_SECTION);
+  const customSymbols = normalizeCustomSymbols(
+    configuration.get<unknown>("customSymbols")
+  );
 
   return {
     targetLanguages: normalizeTargetLanguages(
       configuration.get<unknown>("targetLanguages")
     ),
+    mathModeLanguages: normalizeLanguageList(
+      configuration.get<unknown>("mathModeLanguages"),
+      DEFAULT_MATH_MODE_LANGUAGES
+    ),
     implicitMathMode: configuration.get<boolean>("implicitMathMode", true),
     triggerCharacter: normalizeTriggerCharacter(
       configuration.get<unknown>("triggerCharacter")
-    )
+    ),
+    customSymbols,
+    effectiveSymbols: { ...builtInSymbols, ...customSymbols }
   };
 }
 
-function normalizeTargetLanguages(value: unknown): string[] {
+function normalizeCustomSymbols(value: unknown): Record<string, string> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return {};
+  }
+
+  const result: Record<string, string> = {};
+
+  for (const [name, replacement] of Object.entries(value as Record<string, unknown>)) {
+    if (typeof replacement !== "string" || replacement.length === 0) {
+      continue;
+    }
+
+    const trimmedName = name.trim();
+
+    if (trimmedName.length === 0 || !isValidSymbolName(trimmedName)) {
+      continue;
+    }
+
+    result[trimmedName] = replacement;
+  }
+
+  return result;
+}
+
+function isValidSymbolName(name: string): boolean {
+  for (const character of name) {
+    if (!isSymbolNameCharacter(character)) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+function normalizeLanguageList(value: unknown, fallback: string[]): string[] {
   if (!Array.isArray(value)) {
-    return DEFAULT_TARGET_LANGUAGES;
+    return [...fallback];
   }
 
   const languages = value
@@ -190,7 +283,11 @@ function normalizeTargetLanguages(value: unknown): string[] {
     .map((language) => language.trim())
     .filter((language) => language.length > 0);
 
-  return languages.length > 0 ? [...new Set(languages)] : DEFAULT_TARGET_LANGUAGES;
+  return languages.length > 0 ? [...new Set(languages)] : [...fallback];
+}
+
+function normalizeTargetLanguages(value: unknown): string[] {
+  return normalizeLanguageList(value, DEFAULT_TARGET_LANGUAGES);
 }
 
 function normalizeTriggerCharacter(value: unknown): string {
@@ -211,7 +308,8 @@ function createDocumentSelector(targetLanguages: readonly string[]): vscode.Docu
 function getCompletionContext(
   document: vscode.TextDocument,
   position: vscode.Position,
-  configuration: RuntimeConfiguration
+  configuration: RuntimeConfiguration,
+  languageId: string
 ): CompletionContextInfo | undefined {
   const line = document.lineAt(position.line).text;
   const cursor = Math.min(position.character, line.length);
@@ -237,7 +335,8 @@ function getCompletionContext(
 
   if (
     configuration.implicitMathMode &&
-    isInsideMathModeOnCurrentLine(line, cursor)
+    isMathModeLanguage(languageId, configuration.mathModeLanguages) &&
+    isInsideMathMode(document, position)
   ) {
     return {
       replacementRange: new vscode.Range(position.line, wordStart, position.line, cursor),
@@ -251,13 +350,14 @@ function getCompletionContext(
 
 function createCompletionItems(
   context: CompletionContextInfo,
-  triggerCharacter: string
+  triggerCharacter: string,
+  effectiveSymbols: Readonly<Record<string, string>>
 ): vscode.CompletionItem[] {
   const normalizedQuery = context.query.toLowerCase();
   const filterPrefix = context.explicitTrigger ? triggerCharacter : "";
   const items: vscode.CompletionItem[] = [];
 
-  for (const [name, unicodeValue] of SYMBOL_ENTRIES) {
+  for (const [name, unicodeValue] of Object.entries(effectiveSymbols)) {
     if (normalizedQuery.length > 0 && !name.toLowerCase().startsWith(normalizedQuery)) {
       continue;
     }
@@ -293,12 +393,20 @@ function findSymbolNameStart(line: string, cursor: number): number {
   return index;
 }
 
+interface ReplaceTypstSymbolsOptions {
+  readonly implicitMathMode: boolean;
+  readonly initialMathMode?: boolean;
+  readonly triggerCharacter: string;
+  readonly symbols?: Readonly<Record<string, string>>;
+}
+
 export function replaceTypstSymbolsInText(
   text: string,
-  options: Pick<RuntimeConfiguration, "implicitMathMode" | "triggerCharacter">
+  options: ReplaceTypstSymbolsOptions
 ): string {
+  const symbolTable = options.symbols ?? builtInSymbols;
   let result = "";
-  let insideMath = false;
+  let insideMath = options.initialMathMode ?? false;
   let index = 0;
 
   while (index < text.length) {
@@ -314,11 +422,12 @@ export function replaceTypstSymbolsInText(
     if (text.startsWith(options.triggerCharacter, index)) {
       const match = getSymbolTokenMatch(
         text,
-        index + options.triggerCharacter.length
+        index + options.triggerCharacter.length,
+        symbolTable
       );
 
       if (match) {
-        result += symbols[match.name];
+        result += symbolTable[match.name];
         index += options.triggerCharacter.length + match.length;
         continue;
       }
@@ -330,10 +439,10 @@ export function replaceTypstSymbolsInText(
       isSymbolBoundary(text[index - 1]) &&
       isSymbolNameCharacter(character)
     ) {
-      const match = getSymbolTokenMatch(text, index);
+      const match = getSymbolTokenMatch(text, index, symbolTable);
 
       if (match) {
-        result += symbols[match.name];
+        result += symbolTable[match.name];
         index += match.length;
         continue;
       }
@@ -347,18 +456,96 @@ export function replaceTypstSymbolsInText(
 }
 
 export function isInsideMathModeOnCurrentLine(line: string, cursor: number): boolean {
-  let unescapedDollarCount = 0;
+  return scanMathMode(line, cursor, false);
+}
 
-  // Scan backward from the cursor to the start of the line. A cursor is inside
-  // inline Typst math when an odd number of unescaped "$" delimiters appears
-  // before it. Escaped dollars such as "\$" are text, not math delimiters.
-  for (let index = Math.min(cursor, line.length) - 1; index >= 0; index -= 1) {
-    if (line[index] === "$" && !isEscaped(line, index)) {
-      unescapedDollarCount += 1;
-    }
+/**
+ * Returns whether the position is between unescaped dollar delimiters.
+ *
+ * Complete lines are scanned at most once until one of them changes. In the
+ * common case, a completion request therefore scans only the current line.
+ */
+export function isInsideMathMode(
+  document: vscode.TextDocument,
+  position: vscode.Position
+): boolean {
+  let cache = mathModeLineCaches.get(document);
+
+  // The change listener preserves unaffected checkpoints. This fallback also
+  // keeps direct/test usage correct when a document changed before activation.
+  if (!cache || cache.version !== document.version) {
+    cache = { version: document.version, lineStarts: [false] };
+    mathModeLineCaches.set(document, cache);
   }
 
-  return unescapedDollarCount % 2 === 1;
+  while (cache.lineStarts.length <= position.line) {
+    const lineNumber = cache.lineStarts.length - 1;
+    const insideMathAtLineStart = cache.lineStarts[lineNumber] ?? false;
+    const line = document.lineAt(lineNumber).text;
+
+    cache.lineStarts.push(
+      scanMathMode(line, line.length, insideMathAtLineStart)
+    );
+  }
+
+  const line = document.lineAt(position.line).text;
+  const insideMathAtLineStart = cache.lineStarts[position.line] ?? false;
+
+  return scanMathMode(line, position.character, insideMathAtLineStart);
+}
+
+function scanMathMode(
+  text: string,
+  end: number,
+  initialInsideMath: boolean
+): boolean {
+  let insideMath = initialInsideMath;
+  let oddBackslashRun = false;
+  const limit = Math.min(Math.max(end, 0), text.length);
+
+  for (let index = 0; index < limit; index += 1) {
+    const character = text[index];
+
+    if (character === "\\") {
+      oddBackslashRun = !oddBackslashRun;
+      continue;
+    }
+
+    if (character === "$" && !oddBackslashRun) {
+      insideMath = !insideMath;
+    }
+
+    oddBackslashRun = false;
+  }
+
+  return insideMath;
+}
+
+function invalidateMathModeLineCache(event: vscode.TextDocumentChangeEvent): void {
+  const cache = mathModeLineCaches.get(event.document);
+
+  if (!cache) {
+    return;
+  }
+
+  let firstChangedLine = Number.POSITIVE_INFINITY;
+
+  for (const change of event.contentChanges) {
+    firstChangedLine = Math.min(firstChangedLine, change.range.start.line);
+  }
+
+  if (Number.isFinite(firstChangedLine)) {
+    // A change cannot alter the state at the start of its own line. Preserve
+    // that checkpoint and discard every dependent line after it.
+    cache.lineStarts.length = Math.min(
+      cache.lineStarts.length,
+      firstChangedLine + 1
+    );
+  } else if (cache.version !== event.document.version) {
+    cache.lineStarts.length = 1;
+  }
+
+  cache.version = event.document.version;
 }
 
 function isSymbolNameCharacter(character: string | undefined): boolean {
@@ -391,7 +578,8 @@ function isEscaped(text: string, index: number): boolean {
 
 function getSymbolTokenMatch(
   text: string,
-  index: number
+  index: number,
+  symbolTable: Readonly<Record<string, string>> = builtInSymbols
 ): { name: string; length: number } | undefined {
   let end = index;
 
@@ -405,7 +593,7 @@ function getSymbolTokenMatch(
     return undefined;
   }
 
-  if (Object.prototype.hasOwnProperty.call(symbols, token)) {
+  if (Object.prototype.hasOwnProperty.call(symbolTable, token)) {
     return { name: token, length: token.length };
   }
 
@@ -418,7 +606,7 @@ function getSymbolTokenMatch(
   while (trimmed.endsWith(".")) {
     trimmed = trimmed.slice(0, -1);
 
-    if (Object.prototype.hasOwnProperty.call(symbols, trimmed)) {
+    if (Object.prototype.hasOwnProperty.call(symbolTable, trimmed)) {
       return { name: trimmed, length: trimmed.length };
     }
   }

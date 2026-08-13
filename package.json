@@ -2,7 +2,7 @@
   "name": "unicode-typst",
   "displayName": "Unicode Typst",
   "description": "Autocomplete Typst math symbol names into Unicode characters.",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "publisher": "Lohrynn",
   "icon": "assets/image.png",
   "license": "MIT",
@@ -69,7 +69,19 @@
         "typstUnicode.implicitMathMode": {
           "type": "boolean",
           "default": true,
-          "description": "When enabled, autocompletes symbols without requiring a trigger character if the cursor is inside math mode (e.g., between \"$\" signs)."
+          "description": "When enabled, autocompletes symbols without requiring a trigger character if the cursor is inside single-line or multiline math mode (between unescaped \"$\" signs). Only applies to languages listed in typstUnicode.mathModeLanguages."
+        },
+        "typstUnicode.mathModeLanguages": {
+          "type": "array",
+          "default": [
+            "typst"
+          ],
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true,
+          "description": "Language IDs for which the math-mode parser ($...$) is active. Only documents whose language ID appears here get implicit completions and implicit replacement inside math. Use \"*\" to enable for every target language."
         },
         "typstUnicode.triggerCharacter": {
           "type": "string",
@@ -77,6 +89,15 @@
           "minLength": 1,
           "maxLength": 1,
           "description": "The character required to trigger completions when outside of math mode."
+        },
+        "typstUnicode.customSymbols": {
+          "type": "object",
+          "default": {},
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          },
+          "markdownDescription": "User-defined symbol names mapped to their replacement strings. These are merged with the built-in Typst symbols and override entries with the same name. Example: `{ \"myheart\": \"♥\", \"arrow.zigzag\": \"↯\" }`."
         }
       }
     }
@@ -94,8 +115,8 @@
     "@types/mocha": "^10.0.10",
     "@types/node": "^18.19.130",
     "@types/vscode": "1.74.0",
-    "@vscode/test-electron": "^2.5.2",
-    "@vscode/vsce": "^3.9.1",
+    "@vscode/test-electron": "^3.1.0",
+    "@vscode/vsce": "^3.9.2",
     "mocha": "^11.7.5",
     "typescript": "^6.0.3"
   }

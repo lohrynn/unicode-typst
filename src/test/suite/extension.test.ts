@@ -6,6 +6,24 @@ import {
 } from "../../extension";
 
 suite("Unicode Typst", () => {
+  suiteSetup(async () => {
+    await vscode.workspace
+      .getConfiguration("typstUnicode")
+      .update(
+        "mathModeLanguages",
+        ["*"],
+        vscode.ConfigurationTarget.Global
+      );
+    await waitForConfigurationPropagation();
+  });
+
+  suiteTeardown(async () => {
+    await vscode.workspace
+      .getConfiguration("typstUnicode")
+      .update("mathModeLanguages", undefined, vscode.ConfigurationTarget.Global);
+    await waitForConfigurationPropagation();
+  });
+
   test("detects math mode while ignoring escaped dollars", () => {
     assert.equal(isInsideMathModeOnCurrentLine("$ alpha", 7), true);
     assert.equal(isInsideMathModeOnCurrentLine("\\$ alpha", 8), false);
@@ -18,8 +36,26 @@ suite("Unicode Typst", () => {
     const completions = await completionsAt(document, new vscode.Position(0, 4));
     const alpha = findCompletion(completions, "alpha");
 
+    assert.ok(alpha);
     assert.equal(alpha.insertText, "α");
     assertRange(alpha.range, 0, 2, 0, 4);
+  });
+
+  test("provides implicit completions inside multiline math", async () => {
+    const document = await openDocument("$\n  al", "plaintext");
+    const completions = await completionsAt(document, new vscode.Position(1, 4));
+    const alpha = findCompletion(completions, "alpha");
+
+    assert.ok(alpha);
+    assert.equal(alpha.insertText, "α");
+    assertRange(alpha.range, 1, 2, 1, 4);
+  });
+
+  test("does not provide implicit completions after a multiline closing delimiter", async () => {
+    const document = await openDocument("$\nalpha\n$ al", "plaintext");
+    const completions = await completionsAt(document, new vscode.Position(2, 4));
+
+    assert.equal(findCompletion(completions, "alpha"), undefined);
   });
 
   test("does not provide implicit completions after an escaped dollar", async () => {
@@ -27,6 +63,70 @@ suite("Unicode Typst", () => {
     const completions = await completionsAt(document, new vscode.Position(0, 5));
 
     assert.equal(findCompletion(completions, "alpha"), undefined);
+  });
+
+  test("tracks escaped dollar delimiters across lines", async () => {
+    const escapedOpener = await openDocument("\\$\nal", "plaintext");
+    const outsideCompletions = await completionsAt(
+      escapedOpener,
+      new vscode.Position(1, 2)
+    );
+
+    assert.equal(findCompletion(outsideCompletions, "alpha"), undefined);
+
+    const escapedCloser = await openDocument("$\n\\$\nal", "plaintext");
+    const insideCompletions = await completionsAt(
+      escapedCloser,
+      new vscode.Position(2, 2)
+    );
+
+    assert.ok(findCompletion(insideCompletions, "alpha"));
+
+    const evenBackslashes = await openDocument("\\\\$\nal", "plaintext");
+    const delimiterCompletions = await completionsAt(
+      evenBackslashes,
+      new vscode.Position(1, 2)
+    );
+
+    assert.ok(findCompletion(delimiterCompletions, "alpha"));
+  });
+
+  test("invalidates multiline math checkpoints after an edit", async () => {
+    const document = await openDocument("$\nal", "plaintext");
+    const position = new vscode.Position(1, 2);
+
+    assert.ok(findCompletion(await completionsAt(document, position), "alpha"));
+
+    const edit = new vscode.WorkspaceEdit();
+    edit.insert(document.uri, new vscode.Position(0, 0), "\\");
+    assert.equal(await vscode.workspace.applyEdit(edit), true);
+
+    assert.equal(
+      findCompletion(await completionsAt(document, position), "alpha"),
+      undefined
+    );
+  });
+
+  test("keeps multiline math checkpoints aligned after inserting a newline", async () => {
+    const document = await openDocument("$ al", "plaintext");
+
+    assert.ok(
+      findCompletion(
+        await completionsAt(document, new vscode.Position(0, 4)),
+        "alpha"
+      )
+    );
+
+    const edit = new vscode.WorkspaceEdit();
+    edit.insert(document.uri, new vscode.Position(0, 1), "\n");
+    assert.equal(await vscode.workspace.applyEdit(edit), true);
+
+    assert.ok(
+      findCompletion(
+        await completionsAt(document, new vscode.Position(1, 3)),
+        "alpha"
+      )
+    );
   });
 
   test("replaces explicit trigger text with the selected Unicode symbol", async () => {
@@ -38,6 +138,7 @@ suite("Unicode Typst", () => {
     );
     const alpha = findCompletion(completions, "alpha");
 
+    assert.ok(alpha);
     assert.equal(alpha.insertText, "α");
     assertRange(alpha.range, 0, 0, 0, 3);
   });
@@ -56,6 +157,7 @@ suite("Unicode Typst", () => {
     );
     const arrow = findCompletion(completions, "arrow.r");
 
+    assert.ok(arrow);
     assert.equal(arrow.insertText, "→");
     assertRange(arrow.range, 0, 0, 0, 3);
 
@@ -89,6 +191,84 @@ suite("Unicode Typst", () => {
       }),
       "\\$ alpha and $ γ $"
     );
+
+    assert.equal(
+      replaceTypstSymbolsInText("$\nalpha + beta \\$\ngamma\n$", {
+        implicitMathMode: true,
+        triggerCharacter: "#"
+      }),
+      "$\nα + β \\$\nγ\n$"
+    );
+  });
+
+  test("replaces a selection that starts inside multiline math", async () => {
+    const document = await openDocument("$\nalpha\n$", "plaintext");
+    const editor = vscode.window.activeTextEditor;
+
+    assert.ok(editor);
+    editor.selection = new vscode.Selection(1, 0, 1, 5);
+    await vscode.commands.executeCommand("unicode-typst.replaceTypstSymbols");
+
+    assert.equal(document.getText(), "$\nα\n$");
+  });
+
+  test("replaces user-defined custom symbols", () => {
+    assert.equal(
+      replaceTypstSymbolsInText("Heart: #myheart and $ myheart $", {
+        implicitMathMode: true,
+        triggerCharacter: "#",
+        symbols: { myheart: "♥" }
+      }),
+      "Heart: ♥ and $ ♥ $"
+    );
+  });
+
+  test("does not provide implicit completions when math mode is disabled for the language", async () => {
+    await vscode.workspace
+      .getConfiguration("typstUnicode")
+      .update(
+        "mathModeLanguages",
+        ["typst"],
+        vscode.ConfigurationTarget.Global
+      );
+    await waitForConfigurationPropagation();
+
+    const document = await openDocument("$ al", "plaintext");
+    const completions = await completionsAt(document, new vscode.Position(0, 4));
+
+    assert.equal(findCompletion(completions, "alpha"), undefined);
+
+    await vscode.workspace
+      .getConfiguration("typstUnicode")
+      .update("mathModeLanguages", ["*"], vscode.ConfigurationTarget.Global);
+    await waitForConfigurationPropagation();
+  });
+
+  test("offers a custom symbol as a completion", async () => {
+    await vscode.workspace
+      .getConfiguration("typstUnicode")
+      .update(
+        "customSymbols",
+        { myheart: "♥" },
+        vscode.ConfigurationTarget.Global
+      );
+    await waitForConfigurationPropagation();
+
+    const document = await openDocument("#myhear", "plaintext");
+    const completions = await completionsAt(
+      document,
+      new vscode.Position(0, 7),
+      "#"
+    );
+    const heart = findCompletion(completions, "myheart");
+
+    assert.ok(heart, "expected myheart completion");
+    assert.equal(heart.insertText, "♥");
+
+    await vscode.workspace
+      .getConfiguration("typstUnicode")
+      .update("customSymbols", undefined, vscode.ConfigurationTarget.Global);
+    await waitForConfigurationPropagation();
   });
 });
 
@@ -123,8 +303,10 @@ async function completionsAt(
 function findCompletion(
   completions: vscode.CompletionList,
   label: string
-): vscode.CompletionItem {
-  return completions.items.find((item) => item.label === label) as vscode.CompletionItem;
+): vscode.CompletionItem | undefined {
+  return completions.items.find(
+    (item) => item.label === label && item.detail?.startsWith(`${label} -> `)
+  );
 }
 
 function assertRange(
